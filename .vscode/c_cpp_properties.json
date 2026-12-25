@@ -1,0 +1,32 @@
+{
+    "configurations": [
+        {
+            "name": "Linux with FreeBSD 15 sysroot",
+            "compilerPath": "/usr/bin/clang",
+            "compilerArgs": [
+                "--target=x86_64-unknown-freebsd15.0",
+                "--sysroot=${env:FREEBSD_SYSROOT}"
+            ],
+            "includePath": [
+                "${workspaceFolder}/internal/bindings",
+                "${env:FREEBSD_SYSROOT}/usr/include",
+                "${env:FREEBSD_SYSROOT}/usr/local/include"
+            ],
+            "cStandard": "c17"
+        },
+        {
+            "name": "FreeBSD 15",
+            "compilerPath": "/usr/bin/cc",
+            "includePath": [
+                "${workspaceFolder}/internal/bindings",
+                "/usr/include",
+                "/usr/local/include"
+            ],
+            "cStandard": "c17"
+        }
+    ],
+    "version": 4,
+    "env": {
+        "FREEBSD_SYSROOT": "/opt/sysroot/FreeBSD15"
+    }
+}
