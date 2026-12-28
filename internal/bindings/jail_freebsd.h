@@ -19,6 +19,7 @@ struct JailParamStatusT {
     bool import_status;
     bool export_status;
     bool param_set_status;
+    bool param_get_status;
     char error[JAIL_ERRMSGLEN];
     char *name;
 };
@@ -27,7 +28,8 @@ enum JailParamStatusType {
     INIT,
     IMPORT,
     EXPORT,
-    SET
+    SET,
+    GET
 };
 
 struct JailLsInfoT {

@@ -21,6 +21,10 @@ static void set_status(struct JailParamStatusT *s, bool status, int status_type)
         break;
     case SET:
         s->param_set_status = status;
+        break;
+    case GET:
+        s->param_get_status = status;
+        break;
     default:
         break;
     }
@@ -165,9 +169,15 @@ int jail_ls(struct JailLsInfoT **jls_ptr, size_t *jls_len,struct JailParamStatus
                 break;
             }
             saved_errno = errno;
+            for (size_t pi = 0; pi < LS_PARAMS_COUNT; pi++){
+                set_status(&jp_statuses[pi], false, GET);
+                record_error(&jp_statuses[pi]);
+            }
             goto cleanup;
         }
-
+        for (size_t pi = 0; pi < LS_PARAMS_COUNT; pi++){
+            set_status(&jp_statuses[pi], true, GET);
+        }
         struct JailLsInfoT *tmp = reallocarray(items, jails_count + 1, sizeof(*items));
         if (tmp == NULL) {
             saved_errno = errno;
@@ -364,6 +374,7 @@ int jail_create(struct JailParamInputT **input_params, size_t params_count,
         saved_errno = errno;
         /* The set error describes the entire batch. */
         for (size_t pi = 0; pi < params_count; pi++) {
+            set_status(&jps_items[pi], false, SET);
             record_error(&jps_items[pi]);
         }
         goto cleanup;
