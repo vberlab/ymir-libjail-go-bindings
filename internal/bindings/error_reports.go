@@ -141,3 +141,12 @@ type OperationErrorT struct {
 	Operation string
 	Cause     error
 }
+
+func (e *OperationErrorT) Error() string {
+	if e.Cause == nil {
+		return e.Operation
+	}
+	return fmt.Sprintf("%s: %v", e.Operation, e.Cause)
+}
+
+func (e *OperationErrorT) Unwrap() error { return e.Cause }
