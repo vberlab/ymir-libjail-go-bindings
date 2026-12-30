@@ -142,8 +142,8 @@ func JailCreate(jailParams []GoJailParam) (int, OperationErrorT) {
 		paramErrors          []error
 		ptrMemory            unsafe.Pointer
 		recordMemory         unsafe.Pointer
-		records              []C.struct_JailParamInputT
-		pointers             []*C.struct_JailParamInputT
+		records              []C.JailParamInputT
+		pointers             []*C.JailParamInputT
 	)
 
 	if len(jailParams) == 0 {
@@ -163,14 +163,14 @@ func JailCreate(jailParams []GoJailParam) (int, OperationErrorT) {
 		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(ptrMemory)
-	recordMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(C.sizeof_struct_JailParamInputT))
+	recordMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(C.sizeof_JailParamInputT))
 	if recordMemory == nil {
 		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(recordMemory)
 
-	records = unsafe.Slice((*C.struct_JailParamInputT)(recordMemory), len(jailParams))
-	pointers = unsafe.Slice((**C.struct_JailParamInputT)(ptrMemory), len(jailParams))
+	records = unsafe.Slice((*C.JailParamInputT)(recordMemory), len(jailParams))
+	pointers = unsafe.Slice((**C.JailParamInputT)(ptrMemory), len(jailParams))
 	for i, param := range jailParams {
 		records[i].key = C.CString(param.Name)
 		defer C.free(unsafe.Pointer(records[i].key))
@@ -186,7 +186,7 @@ func JailCreate(jailParams []GoJailParam) (int, OperationErrorT) {
 	mu.Lock()
 	defer mu.Unlock()
 	rc, errno = C.jail_create(
-		(**C.struct_JailParamInputT)(ptrMemory),
+		(**C.JailParamInputT)(ptrMemory),
 		C.size_t(len(jailParams)),
 		&createdJailID,
 		&jailParamStatuses,
@@ -228,8 +228,8 @@ func JailUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 		paramErrors          []error
 		ptrMemory            unsafe.Pointer
 		recordMemory         unsafe.Pointer
-		records              []C.struct_JailParamInputT
-		pointers             []*C.struct_JailParamInputT
+		records              []C.JailParamInputT
+		pointers             []*C.JailParamInputT
 	)
 
 	if len(jailParams) == 0 {
@@ -249,14 +249,14 @@ func JailUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 		return -1, OperationErrorT{Operation: OPERATION_JAIL_UPDATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(ptrMemory)
-	recordMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(C.sizeof_struct_JailParamInputT))
+	recordMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(C.sizeof_JailParamInputT))
 	if recordMemory == nil {
 		return -1, OperationErrorT{Operation: OPERATION_JAIL_UPDATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(recordMemory)
 
-	records = unsafe.Slice((*C.struct_JailParamInputT)(recordMemory), len(jailParams))
-	pointers = unsafe.Slice((**C.struct_JailParamInputT)(ptrMemory), len(jailParams))
+	records = unsafe.Slice((*C.JailParamInputT)(recordMemory), len(jailParams))
+	pointers = unsafe.Slice((**C.JailParamInputT)(ptrMemory), len(jailParams))
 	for i, param := range jailParams {
 		records[i].key = C.CString(param.Name)
 		defer C.free(unsafe.Pointer(records[i].key))
@@ -272,7 +272,7 @@ func JailUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 	mu.Lock()
 	defer mu.Unlock()
 	rc, errno = C.jail_update(
-		(**C.struct_JailParamInputT)(ptrMemory),
+		(**C.JailParamInputT)(ptrMemory),
 		C.size_t(len(jailParams)),
 		&updatedJailID,
 		&jailParamStatuses,
@@ -314,8 +314,8 @@ func JailCreateOrUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 		paramErrors          []error
 		ptrMemory            unsafe.Pointer
 		recordMemory         unsafe.Pointer
-		records              []C.struct_JailParamInputT
-		pointers             []*C.struct_JailParamInputT
+		records              []C.JailParamInputT
+		pointers             []*C.JailParamInputT
 	)
 
 	if len(jailParams) == 0 {
@@ -335,14 +335,14 @@ func JailCreateOrUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(ptrMemory)
-	recordMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(C.sizeof_struct_JailParamInputT))
+	recordMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(C.sizeof_JailParamInputT))
 	if recordMemory == nil {
 		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(recordMemory)
 
-	records = unsafe.Slice((*C.struct_JailParamInputT)(recordMemory), len(jailParams))
-	pointers = unsafe.Slice((**C.struct_JailParamInputT)(ptrMemory), len(jailParams))
+	records = unsafe.Slice((*C.JailParamInputT)(recordMemory), len(jailParams))
+	pointers = unsafe.Slice((**C.JailParamInputT)(ptrMemory), len(jailParams))
 	for i, param := range jailParams {
 		records[i].key = C.CString(param.Name)
 		defer C.free(unsafe.Pointer(records[i].key))
@@ -358,7 +358,7 @@ func JailCreateOrUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 	mu.Lock()
 	defer mu.Unlock()
 	rc, errno = C.jail_create_or_update(
-		(**C.struct_JailParamInputT)(ptrMemory),
+		(**C.JailParamInputT)(ptrMemory),
 		C.size_t(len(jailParams)),
 		&resultJailID,
 		&jailParamStatuses,
@@ -449,4 +449,186 @@ func JailUpdateParam(jid int, jailParam GoJailParam) (int, OperationErrorT) {
 		return -1, OperationErrorT{Operation: OPERATION_JAIL_PARAM_UPDATE, Cause: errors.Join(paramErrors...)}
 	}
 	return int(updatedJailID), OperationErrorT{}
+}
+
+// JailGetParams reads parameters selected by JID, without descriptor support.
+func JailGetParams(jid int, jailParams []string) ([]GoJailParam, OperationErrorT) {
+	var (
+		err                  error
+		errno                error
+		rc                   C.int
+		cJailID              C.int
+		jailParamStatuses    *C.struct_JailParamStatusT
+		jailParamStatusCount C.size_t
+		paramError           *ParamErrorT
+		paramErrors          []error
+		outParams            *C.JailParamOutT
+		outCount             C.size_t
+		ptrMemory            unsafe.Pointer
+		inputNames           []*C.char
+		result               []GoJailParam
+	)
+
+	cJailID = C.int(jid)
+	if jid <= 0 || int(cJailID) != jid {
+		return nil, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAMS, Cause: syscall.EINVAL}
+	}
+	if len(jailParams) == 0 {
+		return nil, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAMS, Cause: syscall.EINVAL}
+	}
+	for _, paramName := range jailParams {
+		if paramName == "" || paramName == "desc" || paramName == "lastjid" || strings.ContainsRune(paramName, '\x00') {
+			err = fmt.Errorf("invalid parameter %q: %w", paramName, syscall.EINVAL)
+			return nil, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAMS, Cause: err}
+		}
+	}
+
+	ptrMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(unsafe.Sizeof(uintptr(0))))
+	if ptrMemory == nil {
+		return nil, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAMS, Cause: syscall.ENOMEM}
+	}
+	defer C.free(ptrMemory)
+	inputNames = unsafe.Slice((**C.char)(ptrMemory), len(jailParams))
+	for i, paramName := range jailParams {
+		inputNames[i] = C.CString(paramName)
+		defer C.free(unsafe.Pointer(inputNames[i]))
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	rc, errno = C.jail_get_params(
+		cJailID, (**C.char)(ptrMemory), C.size_t(len(jailParams)),
+		&jailParamStatuses,
+		&jailParamStatusCount,
+		&outParams,
+		&outCount,
+	)
+	defer C.jail_param_statuses_free(jailParamStatuses, jailParamStatusCount)
+	defer C.free(unsafe.Pointer(outParams))
+	for _, param := range unsafe.Slice(outParams, int(outCount)) {
+		defer C.free(unsafe.Pointer(param.key))
+		defer C.free(unsafe.Pointer(param.value))
+	}
+
+	if rc == -1 {
+		paramErrors = append(paramErrors, errno)
+		for i, status := range unsafe.Slice(jailParamStatuses, int(jailParamStatusCount)) {
+			if status.error[0] == 0 {
+				continue
+			}
+			paramError, err = NewParamError(OPERATION_JAIL_GET_PARAMS, &status)
+			// A selector-only jid has no export stage. A requested jid does.
+			if err == nil && paramError == nil && C.GoString(status.name) == "jid" && !bool(status.export_status) {
+				if int(i) < len(jailParams) && jailParams[i] == "jid" {
+					paramError = &ParamErrorT{ParamName: "jid", ErrorStage: STAGE_EXPORT, ErrorMessage: C.GoString(&status.error[0])}
+				}
+			}
+			if err != nil {
+				paramErrors = append(paramErrors, err)
+			} else if paramError != nil {
+				paramErrors = append(paramErrors, paramError)
+			}
+		}
+		return nil, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAMS, Cause: errors.Join(paramErrors...)}
+	}
+	result = make([]GoJailParam, int(outCount))
+	for i, param := range unsafe.Slice(outParams, int(outCount)) {
+		result[i] = GoJailParam{Name: C.GoString(param.key), Value: C.GoString(param.value), NullValue: param.value == nil}
+	}
+	return result, OperationErrorT{}
+}
+
+// JailGetParam reads parameters selected by JID, without descriptor support.
+func JailGetParam(jid int, paramName string) (GoJailParam, OperationErrorT) {
+	var (
+		err                  error
+		errno                error
+		rc                   C.int
+		cJailID              C.int
+		jailParamStatuses    *C.struct_JailParamStatusT
+		jailParamStatusCount C.size_t
+		paramError           *ParamErrorT
+		paramErrors          []error
+		outParams            *C.JailParamOutT
+		outCount             C.size_t
+		inputName            *C.char
+		result               GoJailParam
+	)
+
+	cJailID = C.int(jid)
+	if jid <= 0 || int(cJailID) != jid {
+		return GoJailParam{}, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAM, Cause: syscall.EINVAL}
+	}
+	if paramName == "" || paramName == "desc" || paramName == "lastjid" || strings.ContainsRune(paramName, '\x00') {
+		err = fmt.Errorf("invalid parameter %q: %w", paramName, syscall.EINVAL)
+		return GoJailParam{}, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAM, Cause: err}
+	}
+
+	inputName = C.CString(paramName)
+	defer C.free(unsafe.Pointer(inputName))
+
+	mu.Lock()
+	defer mu.Unlock()
+	rc, errno = C.jail_get_param(
+		cJailID, inputName,
+		&jailParamStatuses,
+		&jailParamStatusCount,
+		&outParams,
+		&outCount,
+	)
+	defer C.jail_param_statuses_free(jailParamStatuses, jailParamStatusCount)
+	defer C.free(unsafe.Pointer(outParams))
+	for _, param := range unsafe.Slice(outParams, int(outCount)) {
+		defer C.free(unsafe.Pointer(param.key))
+		defer C.free(unsafe.Pointer(param.value))
+	}
+
+	if rc == -1 {
+		paramErrors = append(paramErrors, errno)
+		for _, status := range unsafe.Slice(jailParamStatuses, int(jailParamStatusCount)) {
+			if status.error[0] == 0 {
+				continue
+			}
+			paramError, err = NewParamError(OPERATION_JAIL_GET_PARAM, &status)
+			// A selector-only jid has no export stage. A requested jid does.
+			if err == nil && paramError == nil && C.GoString(status.name) == "jid" && !bool(status.export_status) {
+				if paramName == "jid" {
+					paramError = &ParamErrorT{ParamName: "jid", ErrorStage: STAGE_EXPORT, ErrorMessage: C.GoString(&status.error[0])}
+				}
+			}
+			if err != nil {
+				paramErrors = append(paramErrors, err)
+			} else if paramError != nil {
+				paramErrors = append(paramErrors, paramError)
+			}
+		}
+		return GoJailParam{}, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAM, Cause: errors.Join(paramErrors...)}
+	}
+	result = GoJailParam{Name: C.GoString(outParams.key), Value: C.GoString(outParams.value), NullValue: outParams.value == nil}
+	return result, OperationErrorT{}
+}
+
+func JailRemove(jid int) *OperationErrorT {
+	const OP = "JailRemove"
+	var (
+		err error
+		rc  C.int
+	)
+	if (jid <= 0 ){
+		return &OperationErrorT{
+			Operation: OP,
+			Cause: syscall.EINVAL
+		}
+	}
+	rc, errno = C.jail_remove(C.int(jid))
+	if rc != 0 {
+		if err == nil {
+			err = syscall.EINVAL
+		}
+		return &OperationErrorT{
+			Operation: OP,
+			Cause:     errno,
+		}
+	}
+	return nil
 }

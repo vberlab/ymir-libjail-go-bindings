@@ -10,19 +10,19 @@
 static void set_status(struct JailParamStatusT *s, bool status, int status_type){
     switch (status_type)
     {
-    case INIT:
+    case JP_INIT:
         s->init_status = status;
         break;
-    case IMPORT:
+    case JP_IMPORT:
         s->import_status = status;
         break;
-    case EXPORT:
+    case JP_EXPORT:
         s->export_status = status;
         break;
-    case SET:
+    case JP_SET:
         s->param_set_status = status;
         break;
-    case GET:
+    case JP_GET:
         s->param_get_status = status;
         break;
     default:
@@ -47,7 +47,7 @@ static void set_name(struct JailParamStatusT *s, const char *name) {
 }
 
 static void write_jp_init_status(struct JailParamStatusT *s, const char *name, bool init_status, bool error) {
-    set_status(s, init_status, INIT);
+    set_status(s, init_status, JP_INIT);
     set_name(s, name);
     if (error) {
         record_error(s);
@@ -83,24 +83,24 @@ void jail_param_statuses_free(struct JailParamStatusT *statuses, size_t count) {
 
 int jail_ls(struct JailLsInfoT **jls_ptr, size_t *jls_len,struct JailParamStatusT **jps_ptr, size_t *jps_len) {
     enum LsParams {
-        LASTJID,
-        JID,
-        NAME,
-        ADDR4,
-        ADDR6,
+        JP_LASTJID,
+        JP_JID,
+        JP_NAME,
+        JP_ADDR4,
+        JP_ADDR6,
 #ifdef ENABLE_JAILS_DESCRIPTORS
-        DESC,
+        JP_DESC,
 #endif
         LS_PARAMS_COUNT
     };
     static const char *const ls_params_names[LS_PARAMS_COUNT] = {
-        [LASTJID] = "lastjid",
-        [JID]     = "jid",
-        [NAME]    = "name",
-        [ADDR4]   = "ip4.addr",
-        [ADDR6]   = "ip6.addr",
+        [JP_LASTJID] = "lastjid",
+        [JP_JID]     = "jid",
+        [JP_NAME]    = "name",
+        [JP_ADDR4]   = "ip4.addr",
+        [JP_ADDR6]   = "ip6.addr",
 #ifdef ENABLE_JAILS_DESCRIPTORS
-        [DESC]    = "desc",
+        [JP_DESC]    = "desc",
 #endif
     };
 
@@ -139,23 +139,23 @@ int jail_ls(struct JailLsInfoT **jls_ptr, size_t *jls_len,struct JailParamStatus
         jps_filled = jp_inited;
     }
 
-    if (jailparam_import_raw(&jailparams[LASTJID], &lastjid, sizeof(lastjid)) == -1) {
+    if (jailparam_import_raw(&jailparams[JP_LASTJID], &lastjid, sizeof(lastjid)) == -1) {
         saved_errno = errno;
-        set_status(&jp_statuses[LASTJID], false, IMPORT);
-        record_error(&jp_statuses[LASTJID]);
+        set_status(&jp_statuses[JP_LASTJID], false, JP_IMPORT);
+        record_error(&jp_statuses[JP_LASTJID]);
         goto cleanup;
     }
 
-    set_import_status(&jp_statuses[LASTJID], true);
+    set_import_status(&jp_statuses[JP_LASTJID], true);
 
 #ifdef ENABLE_JAILS_DESCRIPTORS
-    if (jailparam_import_raw(&jailparams[DESC], &fd, sizeof(fd)) == -1){
+    if (jailparam_import_raw(&jailparams[JP_DESC], &fd, sizeof(fd)) == -1){
         saved_errno = errno;
-        set_status(&jp_statuses[DESC], false, IMPORT);
-        record_error(&jp_statuses[DESC]);
+        set_status(&jp_statuses[JP_DESC], false, JP_IMPORT);
+        record_error(&jp_statuses[JP_DESC]);
         goto cleanup;
     }
-    set_import_status(&jp_statuses[DESC], true);
+    set_import_status(&jp_statuses[JP_DESC], true);
 #endif
 
     for (;;) {
@@ -170,13 +170,13 @@ int jail_ls(struct JailLsInfoT **jls_ptr, size_t *jls_len,struct JailParamStatus
             }
             saved_errno = errno;
             for (size_t pi = 0; pi < LS_PARAMS_COUNT; pi++){
-                set_status(&jp_statuses[pi], false, GET);
+                set_status(&jp_statuses[pi], false, JP_GET);
                 record_error(&jp_statuses[pi]);
             }
             goto cleanup;
         }
         for (size_t pi = 0; pi < LS_PARAMS_COUNT; pi++){
-            set_status(&jp_statuses[pi], true, GET);
+            set_status(&jp_statuses[pi], true, JP_GET);
         }
         struct JailLsInfoT *tmp = reallocarray(items, jails_count + 1, sizeof(*items));
         if (tmp == NULL) {
@@ -192,24 +192,24 @@ int jail_ls(struct JailLsInfoT **jls_ptr, size_t *jls_len,struct JailParamStatus
         items[current].desc = fd;
         fd = -1; /* Ownership transferred; ready for the next get. */
 #endif
-        for (enum LsParams pi = NAME; pi <= ADDR6; pi++) {
+        for (enum LsParams pi = JP_NAME; pi <= JP_ADDR6; pi++) {
             char *exported_param = jailparam_export(&jailparams[pi]);
             if (exported_param == NULL) {
                 saved_errno = errno;
-                set_status(&jp_statuses[pi], false, EXPORT);
+                set_status(&jp_statuses[pi], false, JP_EXPORT);
                 record_error(&jp_statuses[pi]);
                 goto cleanup;
             }
             set_export_status(&jp_statuses[pi], true);
             switch (pi)
             {
-            case NAME:
+            case JP_NAME:
                 items[current].name = exported_param;
                 break;
-            case ADDR4:
+            case JP_ADDR4:
                 items[current].ip4 = exported_param;
                 break;
-            case ADDR6:
+            case JP_ADDR6:
                 items[current].ip6 = exported_param;
                 break;
             default:
@@ -242,11 +242,11 @@ cleanup:
     return rc;
 }
 #ifdef ENABLE_JAILS_DESCRIPTORS
-int jail_create(struct JailParamInputT **input_params, size_t params_count,
+int jail_create(JailParamInputT **input_params, size_t params_count,
                     int *created_jail_id, int *created_jail_fd,
                     struct JailParamStatusT **jps_ptr, size_t *jps_len)
 #else
-int jail_create(struct JailParamInputT **input_params, size_t params_count,
+int jail_create(JailParamInputT **input_params, size_t params_count,
                     int *created_jail_id,
                     struct JailParamStatusT **jps_ptr, size_t *jps_len)
 #endif
@@ -350,22 +350,22 @@ int jail_create(struct JailParamInputT **input_params, size_t params_count,
     for (size_t pi = 0; pi < params_count; pi++){
         if(jailparam_import(&jparams[pi], input_params[pi]->value) == -1){
             saved_errno = errno;
-            set_status(&jps_items[pi], false, IMPORT);
+            set_status(&jps_items[pi], false, JP_IMPORT);
             record_error(&jps_items[pi]);
             rc = -1;
             goto cleanup;
         }
-        set_status(&jps_items[pi], true, IMPORT);
+        set_status(&jps_items[pi], true, JP_IMPORT);
     }
 #ifdef ENABLE_JAILS_DESCRIPTORS
     if (jailparam_import_raw(&jparams[desc_index], &fd, sizeof(fd)) == -1){
         saved_errno = errno;
-        set_status(&jps_items[desc_index], false, IMPORT);
+        set_status(&jps_items[desc_index], false, JP_IMPORT);
         record_error(&jps_items[desc_index]);
         rc = -1;
         goto cleanup;
     }
-    set_status(&jps_items[desc_index], true, IMPORT);
+    set_status(&jps_items[desc_index], true, JP_IMPORT);
     params_count++;
 #endif
     /* Set Params */
@@ -374,13 +374,13 @@ int jail_create(struct JailParamInputT **input_params, size_t params_count,
         saved_errno = errno;
         /* The set error describes the entire batch. */
         for (size_t pi = 0; pi < params_count; pi++) {
-            set_status(&jps_items[pi], false, SET);
+            set_status(&jps_items[pi], false, JP_SET);
             record_error(&jps_items[pi]);
         }
         goto cleanup;
     }
     for (size_t pi = 0; pi < params_count; pi++) {
-        set_status(&jps_items[pi], true, SET);
+        set_status(&jps_items[pi], true, JP_SET);
     }
 
 #ifdef ENABLE_JAILS_DESCRIPTORS
@@ -409,11 +409,11 @@ cleanup:
 }
 
 #ifdef ENABLE_JAILS_DESCRIPTORS
-int jail_update(struct JailParamInputT **input_params, size_t params_count,
+int jail_update(JailParamInputT **input_params, size_t params_count,
                     int *updated_jail_id, int jail_fd,
                     struct JailParamStatusT **jps_ptr, size_t *jps_len)
 #else
-int jail_update(struct JailParamInputT **input_params, size_t params_count,
+int jail_update(JailParamInputT **input_params, size_t params_count,
                     int *updated_jail_id,
                     struct JailParamStatusT **jps_ptr, size_t *jps_len)
 #endif
@@ -533,22 +533,22 @@ int jail_update(struct JailParamInputT **input_params, size_t params_count,
     for (size_t pi = 0; pi < params_count; pi++){
         if(jailparam_import(&jparams[pi], input_params[pi]->value) == -1){
             saved_errno = errno;
-            set_status(&jps_items[pi], false, IMPORT);
+            set_status(&jps_items[pi], false, JP_IMPORT);
             record_error(&jps_items[pi]);
             rc = -1;
             goto cleanup;
         }
-        set_status(&jps_items[pi], true, IMPORT);
+        set_status(&jps_items[pi], true, JP_IMPORT);
     }
 #ifdef ENABLE_JAILS_DESCRIPTORS
     if (jailparam_import_raw(&jparams[desc_index], &jail_fd, sizeof(jail_fd)) == -1){
         saved_errno = errno;
-        set_status(&jps_items[desc_index], false, IMPORT);
+        set_status(&jps_items[desc_index], false, JP_IMPORT);
         record_error(&jps_items[desc_index]);
         rc = -1;
         goto cleanup;
     }
-    set_status(&jps_items[desc_index], true, IMPORT);
+    set_status(&jps_items[desc_index], true, JP_IMPORT);
     params_count++;
 #endif
     /* Set Params */
@@ -562,7 +562,7 @@ int jail_update(struct JailParamInputT **input_params, size_t params_count,
         goto cleanup;
     }
     for (size_t pi = 0; pi < params_count; pi++) {
-        set_status(&jps_items[pi], true, SET);
+        set_status(&jps_items[pi], true, JP_SET);
     }
 
     *updated_jail_id = jid;
@@ -582,11 +582,11 @@ cleanup:
 }
 
 #ifdef ENABLE_JAILS_DESCRIPTORS
-int jail_create_or_update(struct JailParamInputT **input_params, size_t params_count,
+int jail_create_or_update(JailParamInputT **input_params, size_t params_count,
                     int *result_jail_id, int *result_jail_fd,
                     struct JailParamStatusT **jps_ptr, size_t *jps_len)
 #else
-int jail_create_or_update(struct JailParamInputT **input_params, size_t params_count,
+int jail_create_or_update(JailParamInputT **input_params, size_t params_count,
                     int *result_jail_id,
                     struct JailParamStatusT **jps_ptr, size_t *jps_len)
 #endif
@@ -703,22 +703,22 @@ int jail_create_or_update(struct JailParamInputT **input_params, size_t params_c
     for (size_t pi = 0; pi < params_count; pi++){
         if(jailparam_import(&jparams[pi], input_params[pi]->value) == -1){
             saved_errno = errno;
-            set_status(&jps_items[pi], false, IMPORT);
+            set_status(&jps_items[pi], false, JP_IMPORT);
             record_error(&jps_items[pi]);
             rc = -1;
             goto cleanup;
         }
-        set_status(&jps_items[pi], true, IMPORT);
+        set_status(&jps_items[pi], true, JP_IMPORT);
     }
 #ifdef ENABLE_JAILS_DESCRIPTORS
     if (jailparam_import_raw(&jparams[desc_index], &fd, sizeof(fd)) == -1){
         saved_errno = errno;
-        set_status(&jps_items[desc_index], false, IMPORT);
+        set_status(&jps_items[desc_index], false, JP_IMPORT);
         record_error(&jps_items[desc_index]);
         rc = -1;
         goto cleanup;
     }
-    set_status(&jps_items[desc_index], true, IMPORT);
+    set_status(&jps_items[desc_index], true, JP_IMPORT);
     params_count++;
 #endif
     /* Set Params */
@@ -732,7 +732,7 @@ int jail_create_or_update(struct JailParamInputT **input_params, size_t params_c
         goto cleanup;
     }
     for (size_t pi = 0; pi < params_count; pi++) {
-        set_status(&jps_items[pi], true, SET);
+        set_status(&jps_items[pi], true, JP_SET);
     }
 
 #ifdef ENABLE_JAILS_DESCRIPTORS
@@ -787,11 +787,11 @@ int jail_update_param(int jail_ref, const char *key, const char *value,
         return -1;
     }
 
-    struct JailParamInputT param = {
+    JailParamInputT param = {
         .key = key,
         .value = value,
     };
-    struct JailParamInputT *params[] = { &param };
+    JailParamInputT *params[] = { &param };
 
     return jail_update(params, 1, updated_jail_id, jail_ref,
                        jps_ptr, jps_len);
@@ -804,17 +804,201 @@ int jail_update_param(int jail_ref, const char *key, const char *value,
     char jid_text[sizeof(int) * CHAR_BIT + 1];
     snprintf(jid_text, sizeof(jid_text), "%d", jail_ref);
 
-    struct JailParamInputT target = {
+    JailParamInputT target = {
         .key = "jid",
         .value = jid_text,
     };
-    struct JailParamInputT param = {
+    JailParamInputT param = {
         .key = key,
         .value = value,
     };
-    struct JailParamInputT *params[] = { &target, &param };
+    JailParamInputT *params[] = { &target, &param };
 
     return jail_update(params, 2, updated_jail_id,
                        jps_ptr, jps_len);
 #endif
+}
+
+int jail_get_params(int jail_ref, const char **input_params, size_t params_count,
+                    struct JailParamStatusT **jps_ptr, size_t *jps_len,
+                    JailParamOutT **out_params, size_t *out_count)
+{
+    int saved_errno = 0;
+    int rc = -1;
+    size_t jp_filled = 0;
+    unsigned int jp_inited = 0;
+    size_t ref_index = params_count;
+    size_t total_params;
+    struct jailparam *jparams = NULL;
+    struct JailParamStatusT *jps_items = NULL;
+    JailParamOutT *items = NULL;
+#ifdef ENABLE_JAILS_DESCRIPTORS
+    const char *ref_name = "desc";
+#else
+    const char *ref_name = "jid";
+#endif
+
+    if (jps_ptr == NULL || jps_len == NULL || out_params == NULL || out_count == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    *jps_ptr = NULL;
+    *jps_len = 0;
+    *out_params = NULL;
+    *out_count = 0;
+#ifdef ENABLE_JAILS_DESCRIPTORS
+    if (jail_ref < 0) {
+        errno = EBADF;
+        return -1;
+    }
+#else
+    if (jail_ref <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+#endif
+    if (input_params == NULL || params_count == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (params_count >= UINT_MAX) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    for (size_t pi = 0; pi < params_count; pi++) {
+        if (input_params[pi] == NULL || input_params[pi][0] == '\0' ||
+            strcmp(input_params[pi], "desc") == 0 ||
+            strcmp(input_params[pi], "lastjid") == 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        for (size_t previous = 0; previous < pi; previous++) {
+            if (strcmp(input_params[pi], input_params[previous]) == 0) {
+                errno = EINVAL;
+                return -1;
+            }
+        }
+        /* Reuse a requested jid as the selector instead of adding it twice. */
+        if (strcmp(input_params[pi], ref_name) == 0) {
+            ref_index = pi;
+        }
+    }
+    total_params = params_count;
+    if (ref_index == params_count) {
+        total_params++;
+    }
+
+    jparams = calloc(total_params, sizeof(*jparams));
+    if (jparams == NULL) {
+        return -1;
+    }
+    jps_items = calloc(total_params, sizeof(*jps_items));
+    if (jps_items == NULL) {
+        saved_errno = errno;
+        goto cleanup;
+    }
+
+    /* Init requested parameters and, if necessary, the selector. */
+    for (size_t pi = 0; pi < total_params; pi++) {
+        const char *name = pi < params_count ? input_params[pi] : ref_name;
+        set_name(&jps_items[pi], name);
+        jp_filled = pi + 1;
+        if (jps_items[pi].name == NULL) {
+            saved_errno = errno;
+            snprintf(jps_items[pi].error, sizeof(jps_items[pi].error),
+                     "Unable to allocate parameter name");
+            goto cleanup;
+        }
+        if (jailparam_init(&jparams[pi], name) == -1) {
+            saved_errno = errno;
+            set_status(&jps_items[pi], false, JP_INIT);
+            record_error(&jps_items[pi]);
+            goto cleanup;
+        }
+        set_status(&jps_items[pi], true, JP_INIT);
+        jp_inited++;
+    }
+
+    /* Import the borrowed FD or JID. Never close the caller's FD. */
+    if (jailparam_import_raw(&jparams[ref_index], &jail_ref, sizeof(jail_ref)) == -1) {
+        saved_errno = errno;
+        set_status(&jps_items[ref_index], false, JP_IMPORT);
+        record_error(&jps_items[ref_index]);
+        goto cleanup;
+    }
+    set_status(&jps_items[ref_index], true, JP_IMPORT);
+
+#ifdef ENABLE_JAILS_DESCRIPTORS
+    int jid = jailparam_get(jparams, (unsigned int)total_params, JAIL_USE_DESC);
+#else
+    int jid = jailparam_get(jparams, (unsigned int)total_params, 0);
+#endif
+    if (jid == -1) {
+        saved_errno = errno;
+        for (size_t pi = 0; pi < total_params; pi++) {
+            set_status(&jps_items[pi], false, JP_GET);
+            record_error(&jps_items[pi]);
+        }
+        goto cleanup;
+    }
+    for (size_t pi = 0; pi < total_params; pi++) {
+        set_status(&jps_items[pi], true, JP_GET);
+    }
+
+    /* The output length is known; zeroed fields make partial cleanup safe. */
+    items = calloc(params_count, sizeof(*items));
+    if (items == NULL) {
+        saved_errno = errno;
+        goto cleanup;
+    }
+    for (size_t pi = 0; pi < params_count; pi++) {
+        items[pi].key = strdup(input_params[pi]);
+        if (items[pi].key == NULL) {
+            saved_errno = errno;
+            snprintf(jps_items[pi].error, sizeof(jps_items[pi].error),
+                     "Unable to allocate output parameter name");
+            goto cleanup;
+        }
+        items[pi].value = jailparam_export(&jparams[pi]);
+        if (items[pi].value == NULL) {
+            saved_errno = errno;
+            set_status(&jps_items[pi], false, JP_EXPORT);
+            record_error(&jps_items[pi]);
+            goto cleanup;
+        }
+        set_status(&jps_items[pi], true, JP_EXPORT);
+    }
+    *out_params = items;
+    *out_count = params_count;
+    items = NULL;
+    rc = 0;
+
+cleanup:
+    if (jp_inited > 0) {
+        jailparam_free(jparams, jp_inited);
+    }
+    free(jparams);
+    if (items != NULL) {
+        for (size_t pi = 0; pi < params_count; pi++) {
+            free((void *)items[pi].key);
+            free((void *)items[pi].value);
+        }
+        free(items);
+    }
+    *jps_ptr = jps_items;
+    *jps_len = jp_filled;
+    if (rc == -1) {
+        errno = saved_errno;
+    }
+    return rc;
+}
+
+int jail_get_param(int jail_ref, const char *param_name,
+                   struct JailParamStatusT **jps_ptr, size_t *jps_len,
+                   JailParamOutT **out_param, size_t *out_count)
+{
+    const char *input_params[] = { param_name };
+
+    return jail_get_params(jail_ref, input_params, 1,
+                           jps_ptr, jps_len, out_param, out_count);
 }

@@ -16,6 +16,8 @@ const (
 	OPERATION_JAIL_UPDATE           = "JailUpdate"
 	OPERATION_JAIL_CREATE_OR_UPDATE = "JailCreateOrUpdate"
 	OPERATION_JAIL_PARAM_UPDATE     = "JailParamUpdate"
+	OPERATION_JAIL_GET_PARAMS       = "JailGetParams"
+	OPERATION_JAIL_GET_PARAM        = "JailGetParam"
 )
 
 type ParamStages uint8
@@ -43,6 +45,15 @@ func OperationParamsStageMask(operationName string, paramName string) (ParamStag
 		default:
 			return 0, nil, fmt.Errorf("unsupported parameter %q for operation %s", paramName, operationName)
 		}
+	case OPERATION_JAIL_GET_PARAMS, OPERATION_JAIL_GET_PARAM:
+		if paramName == "" {
+			return 0, nil, fmt.Errorf("empty parameter name for operation %s", operationName)
+		}
+		if paramName == "jid" {
+			// The selector is exported only when explicitly requested by the caller.
+			return STAGE_INIT | STAGE_IMPORT | STAGE_GET, []ParamStages{STAGE_INIT, STAGE_IMPORT, STAGE_GET}, nil
+		}
+		return STAGE_INIT | STAGE_GET | STAGE_EXPORT, []ParamStages{STAGE_INIT, STAGE_GET, STAGE_EXPORT}, nil
 	case OPERATION_JAIL_CREATE, OPERATION_JAIL_UPDATE, OPERATION_JAIL_CREATE_OR_UPDATE, OPERATION_JAIL_PARAM_UPDATE:
 		if paramName == "" {
 			return 0, nil, fmt.Errorf("empty parameter name for operation %s", operationName)
