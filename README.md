@@ -1,8 +1,8 @@
 # ymir-libjail-go-bindings
 
-Каркас отдельного Go-модуля для работы с системной libjail на **FreeBSD 15**
-через cgo. Имя Go-пакета — `jail`, путь импорта —
-`ymir-libjail-go-bindings/lib`. Публичный API пока не реализован.
+Go-модуль для работы с системной libjail на **FreeBSD 15**
+через cgo. Имя Go-пакета — `libjail`, путь импорта —
+`ymir-libjail-go-bindings/lib`.
 
 ## Структура
 
@@ -13,31 +13,28 @@ ymir-libjail-go-bindings/
 ├── LICENSE
 ├── lib/
 │   ├── jail.go
-│   ├── errors.go
-│   ├── jail_freebsd.go
-│   └── jail_other.go
-├── internal/
-│   └── bindings/
-│       ├── doc.go
-│       ├── bindings_freebsd.go
-│       ├── jail_freebsd.h
-│       └── jail_freebsd.c
+│   ├── jail_other.go
+│   ├── bindings_common_freebsd.go
+│   ├── bindings_freebsd.go
+│   ├── bindings_descriptors_freebsd.go
+│   ├── error_reports.go
+│   ├── jail_freebsd.h
+│   └── jail_freebsd.c
 └── examples/
     ├── create/README.md
     └── inspect/README.md
 ```
 
-`lib/jail.go` — место для публичных типов и контракта операций.
-`lib/errors.go` — ошибки с сохранением исходного errno и диагностики.
-`lib/jail_freebsd.go` — реализация для FreeBSD с cgo.
-`lib/jail_other.go` — место для ответов о неподдерживаемой платформе или отключённом cgo.
-`internal/bindings` — преобразование Go ↔ C, управление C-памятью и вызовы библиотеки.
+`lib/` — публичный пакет `libjail`: Go API, преобразование типов Go ↔ C,
+управление C-памятью и прямые вызовы библиотеки. Дополнительного слоя обёрток нет.
+`lib/error_reports.go` — ошибки с сохранением исходного errno и диагностики.
+`lib/jail_other.go` — каркас для неподдерживаемых платформ и отключённого cgo.
 
 ## Границы модуля
 
-Планируемые операции: создание, обновление, чтение параметров, перечисление
+Реализованы операции: создание, обновление, чтение параметров, перечисление
 и удаление jail. Создание и обновление используют `jailparam_set`,
-удаление — системный вызов `jail_remove`.
+удаление — системный вызов `jail_remove` или `jail_remove_jd` в зависимости от сборки.
 
 Агент передаёт уже подготовленный root path. Распаковка образа, монтирование
 devfs, назначение IP интерфейсу хоста и RCTL остаются вне этого модуля.
@@ -45,7 +42,7 @@ devfs, назначение IP интерфейсу хоста и RCTL оста�
 Устройство запуска процессов внутри клетки ещё предстоит согласовать.
 Модуль не зависит от типов и `driver_errors` агента.
 
-## Проверка каркаса
+## Сборка
 
 ```sh
 go build ./...
@@ -53,10 +50,56 @@ go build ./...
 
 На FreeBSD для cgo нужны C-компилятор и системная libjail.
 Сборка на других платформах проверяет только каркас, а не работу jail.
-Интеграционные тесты на FreeBSD появятся вместе с реализацией операций.
+Интеграционные тесты включаются отдельно тегом `jail_integration` (см. ниже).
 
 Module path пока локальный: `ymir-libjail-go-bindings`.
 После выбора адреса репозитория его можно заменить.
+
+## Режимы сборки
+
+На FreeBSD с включённым cgo выбирается одна реализация:
+
+```sh
+CGO_ENABLED=1 go build ./...                       # JID
+CGO_ENABLED=1 go build -tags jail_descriptors ./... # fd
+```
+
+Тег `jail_descriptors` включает `ENABLE_JAILS_DESCRIPTORS` для C автоматически.
+Нужны заголовки, libjail и ядро с поддержкой `JAIL_GET_DESC`, `JAIL_USE_DESC`
+и `jail_remove_jd`. Отдельно передавать этот макрос через `CGO_CFLAGS` не нужно.
+
+Общие типы находятся в `bindings_common_freebsd.go`. Взаимоисключающие реализации —
+в `bindings_freebsd.go` и `bindings_descriptors_freebsd.go`. Все файлы находятся в `lib/`.
+
+```go
+import "ymir-libjail-go-bindings/lib"
+
+// Обращение к API: libjail.JailLs(), libjail.JailCreate(...) и т.д.
+```
+
+| Операция | Обычная сборка | `jail_descriptors` |
+| --- | --- | --- |
+| `JailCreate(params)` | JID, ошибка | JID, `JailFD`, ошибка |
+| `JailCreateOrUpdate(params)` | JID, ошибка | JID, `JailFD`, ошибка |
+| `JailUpdate` | `(params)` с name/jid | `(fd JailFD, params)` |
+| `JailUpdateParam` | `(jid int, param)` | `(fd JailFD, param)` |
+| `JailGetParams` / `JailGetParam` | `(jid int, ...)` | `(fd JailFD, ...)` |
+| `JailRemove` | `(jid int)` | `(fd JailFD)` |
+| `JailLs()` | Данные jail | Данные jail и поле `Desc JailFD` |
+
+`JailGetID(name)` и `JailGetName(jid)` доступны только в JID-сборке.
+В дескрипторной сборке JID и имя читаются через `JailGetParam(fd, "jid")`
+и `JailGetParam(fd, "name")`.
+
+Дескрипторы из `JailCreate`, `JailCreateOrUpdate` и `JailLs` принадлежат вызывающему:
+закрывайте их через `syscall.Close(int(fd))`. Нулевой fd допустим, ошибочное значение —
+`JailFD(-1)`. Чтение, обновление и удаление заимствуют fd и не закрывают его.
+Не закрывайте fd параллельно с операциями, которые его используют.
+
+`JailCreateOrUpdate` по текущему контракту C выбирает клетку по name/jid и возвращает
+новый fd. Для обновления уже открытой конкретной клетки используйте `JailUpdate(fd, params)`.
+Держите полученный дескриптор на протяжении работы с клеткой, чтобы последующие операции
+не выбирали другую клетку после повторного использования её JID.
 
 ## VS Code
 
@@ -87,3 +130,36 @@ Module path пока локальный: `ymir-libjail-go-bindings`.
 в его `.vscode/c_cpp_properties.json`.
 Заголовки FreeBSD в репозиторий не включены.
 Профили настраивают IntelliSense C/C++; они не настраивают кросс-сборку Go/cgo.
+
+Go/cgo на Linux настроен отдельно в `.vscode/settings.json`: `gopls` использует
+`GOOS=freebsd`, `GOARCH=amd64`, `CGO_ENABLED=1` и Clang с sysroot
+`/opt/sysroot/FreeBSD15`. В редакторе выбран тег `jail_descriptors`.
+Для работы с JID-вариантом задайте `gopls.build.buildFlags` как пустой массив.
+Эти настройки применяются при открытии модуля как папки VS Code или отдельной
+папки multi-root workspace; вложенный `.vscode` при открытии только родительского
+каталога не применяется. На самой FreeBSD уберите Linux-путь и параметры
+кросс-компиляции из `CC` (используйте `/usr/bin/cc`).
+После изменения настроек выполните `Go: Restart Language Server`.
+
+## Unit-тесты
+
+```sh
+python3 tests/unit/run.py
+```
+
+Запускаются оба режима Go API (JID и fd) с подменой C-вызовов, без root и настоящих
+jail. Нужны Go, Python 3 и нативный C-компилятор. Подробности и границы проверки —
+в [tests/unit/README.md](tests/unit/README.md).
+
+## Интеграционные тесты FreeBSD
+
+На тестовом FreeBSD-хосте от root:
+
+```sh
+CGO_ENABLED=1 go test -count=1 -v -timeout=5m -tags jail_integration ./tests/integration
+CGO_ENABLED=1 go test -count=1 -v -timeout=5m -tags 'jail_integration jail_descriptors' ./tests/integration
+```
+
+Это настоящие jail с уникальными именами и автоматической очисткой.
+Python и C-подмены не используются. Сценарии, требования и очистка описаны в
+[tests/integration/README.md](tests/integration/README.md).

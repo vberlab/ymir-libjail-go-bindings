@@ -1,6 +1,6 @@
 //go:build freebsd && cgo
 
-package libjail_bindings
+package libjail
 
 /*
 #include "jail_freebsd.h"
@@ -49,8 +49,8 @@ func OperationParamsStageMask(operationName string, paramName string) (ParamStag
 		if paramName == "" {
 			return 0, nil, fmt.Errorf("empty parameter name for operation %s", operationName)
 		}
-		if paramName == "jid" {
-			// The selector is exported only when explicitly requested by the caller.
+		if paramName == jailParamSelector {
+			// A JID selector is exported only when requested; desc is never exported.
 			return STAGE_INIT | STAGE_IMPORT | STAGE_GET, []ParamStages{STAGE_INIT, STAGE_IMPORT, STAGE_GET}, nil
 		}
 		return STAGE_INIT | STAGE_GET | STAGE_EXPORT, []ParamStages{STAGE_INIT, STAGE_GET, STAGE_EXPORT}, nil

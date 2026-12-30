@@ -1,8 +1,9 @@
-//go:build freebsd && cgo
+//go:build freebsd && cgo && jail_descriptors
 
-package libjail_bindings
+package libjail
 
 /*
+#cgo CFLAGS: -DENABLE_JAILS_DESCRIPTORS
 #cgo LDFLAGS: -ljail
 
 #include <sys/param.h>
@@ -10,7 +11,6 @@ package libjail_bindings
 #include <jail.h>
 #include <stdlib.h>
 #include "jail_freebsd.h"
-extern char jail_errmsg[JAIL_ERRMSGLEN];
 */
 import "C"
 
@@ -18,57 +18,26 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"syscall"
 	"unsafe"
 )
 
+// JailFD is a jail descriptor. Zero is valid; -1 denotes an invalid descriptor.
+// The caller owns descriptors returned by Create, CreateOrUpdate and Ls.
+// Close them with syscall.Close(int(fd)); operations borrowing them never close them.
+type JailFD int
+
+const jailParamSelector = "desc"
+
 type JailsInfoT struct {
 	Jid  int
+	Desc JailFD
 	Name string
 	Ipv4 string
 	Ipv6 string
 }
 
-// mu защищает глобальный буфер C.jail_errmsg при одновременных вызовах из горутин.
-var mu sync.Mutex
-
-// GetID вызывает jail_getid(3) и возвращает jid по имени джейла (или строковому jid).
-func JailGetID(name string) (int, error) {
-	cName := C.CString(name)
-	defer C.free(unsafe.Pointer(cName))
-
-	mu.Lock()
-	defer mu.Unlock()
-
-	jid, err := C.jail_getid(cName)
-	if jid == -1 {
-		return -1, lastError("jail_getid", err)
-	}
-	return int(jid), nil
-}
-
-// GetName вызывает jail_getname(3) и возвращает имя джейла по числовому jid.
-func JailGetName(jid int) (string, error) {
-	mu.Lock()
-	defer mu.Unlock()
-
-	cName, err := C.jail_getname(C.int(jid))
-	if cName == nil {
-		return "", lastError("jail_getname", err)
-	}
-	defer C.free(unsafe.Pointer(cName))
-
-	return C.GoString(cName), nil
-}
-
-func lastError(fn string, errno error) error {
-	if msg := C.GoString(&C.jail_errmsg[0]); msg != "" {
-		return fmt.Errorf("%s: %s (%w)", fn, msg, errno)
-	}
-	return fmt.Errorf("%s: %w", fn, errno)
-}
-
+// JailLs returns owned descriptors; the caller closes each Desc.
 func JailLs() ([]JailsInfoT, OperationErrorT, error) {
 	var (
 		err                  error
@@ -76,6 +45,7 @@ func JailLs() ([]JailsInfoT, OperationErrorT, error) {
 		rc                   C.int
 		infoItems            *C.struct_JailLsInfoT
 		infoCount            C.size_t
+		infoRecords          []C.struct_JailLsInfoT
 		jailParamStatuses    *C.struct_JailParamStatusT
 		jailParamStatusCount C.size_t
 		paramError           *ParamErrorT
@@ -109,29 +79,25 @@ func JailLs() ([]JailsInfoT, OperationErrorT, error) {
 	}
 
 	jailInfoResult = make([]JailsInfoT, 0, int(infoCount))
-	for _, item := range unsafe.Slice(infoItems, int(infoCount)) {
+	infoRecords = unsafe.Slice(infoItems, int(infoCount))
+	for i, item := range infoRecords {
 		jailInfoResult = append(jailInfoResult, JailsInfoT{
 			Jid:  int(item.jid),
+			Desc: JailFD(item.desc),
 			Name: C.GoString(item.name),
 			Ipv4: C.GoString(item.ip4),
 			Ipv6: C.GoString(item.ip6),
 		})
+		infoRecords[i].desc = -1 // Ownership transferred to the caller.
 	}
 	return jailInfoResult, OperationErrorT{}, nil
 }
 
-type GoJailParam struct {
-	Name  string
-	Value string
-	// NullValue sends NULL instead of Value (for boolean flags).
-	NullValue bool
-}
-
-// JailCreate returns JID and an operation error.
-// On success Cause is nil. On failure JID is -1.
-// This implementation uses jail_create without descriptor support.
-func JailCreate(jailParams []GoJailParam) (int, OperationErrorT) {
+// JailCreate returns JID, an owned descriptor and an operation error.
+// The caller closes the descriptor. On failure JID and descriptor are -1.
+func JailCreate(jailParams []GoJailParam) (int, JailFD, OperationErrorT) {
 	var (
+		createdJailFD        C.int = -1
 		err                  error
 		errno                error
 		rc                   C.int
@@ -147,25 +113,25 @@ func JailCreate(jailParams []GoJailParam) (int, OperationErrorT) {
 	)
 
 	if len(jailParams) == 0 {
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: syscall.EINVAL}
+		return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: syscall.EINVAL}
 	}
 	for _, param := range jailParams {
 		if param.Name == "" || param.Name == "desc" || strings.ContainsRune(param.Name, '\x00') ||
 			(!param.NullValue && strings.ContainsRune(param.Value, '\x00')) {
 			err = fmt.Errorf("invalid parameter %q: %w", param.Name, syscall.EINVAL)
-			return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: err}
+			return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: err}
 		}
 	}
 
 	// Keep the pointer array, records and strings in C memory.
 	ptrMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(unsafe.Sizeof(uintptr(0))))
 	if ptrMemory == nil {
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: syscall.ENOMEM}
+		return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(ptrMemory)
 	recordMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(C.sizeof_JailParamInputT))
 	if recordMemory == nil {
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: syscall.ENOMEM}
+		return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(recordMemory)
 
@@ -189,6 +155,7 @@ func JailCreate(jailParams []GoJailParam) (int, OperationErrorT) {
 		(**C.JailParamInputT)(ptrMemory),
 		C.size_t(len(jailParams)),
 		&createdJailID,
+		&createdJailFD,
 		&jailParamStatuses,
 		&jailParamStatusCount,
 	)
@@ -207,17 +174,16 @@ func JailCreate(jailParams []GoJailParam) (int, OperationErrorT) {
 				paramErrors = append(paramErrors, paramError)
 			}
 		}
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: errors.Join(paramErrors...)}
+		return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE, Cause: errors.Join(paramErrors...)}
 	}
-	return int(createdJailID), OperationErrorT{}
+	return int(createdJailID), JailFD(createdJailFD), OperationErrorT{}
 }
 
-// JailUpdate returns JID and an operation error.
-// Input must contain a nonempty name or jid; the C layer validates the target.
-// On success Cause is nil. On failure JID is -1.
-// This implementation uses jail_update without descriptor support.
-func JailUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
+// JailUpdate selects by a borrowed descriptor and returns JID and an operation error.
+// On success Cause is nil. On failure JID is -1. The descriptor is never closed.
+func JailUpdate(fd JailFD, jailParams []GoJailParam) (int, OperationErrorT) {
 	var (
+		cJailFD              C.int
 		err                  error
 		errno                error
 		rc                   C.int
@@ -231,6 +197,11 @@ func JailUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 		records              []C.JailParamInputT
 		pointers             []*C.JailParamInputT
 	)
+
+	cJailFD = C.int(fd)
+	if fd < 0 || JailFD(cJailFD) != fd {
+		return -1, OperationErrorT{Operation: OPERATION_JAIL_UPDATE, Cause: syscall.EBADF}
+	}
 
 	if len(jailParams) == 0 {
 		return -1, OperationErrorT{Operation: OPERATION_JAIL_UPDATE, Cause: syscall.EINVAL}
@@ -275,6 +246,7 @@ func JailUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 		(**C.JailParamInputT)(ptrMemory),
 		C.size_t(len(jailParams)),
 		&updatedJailID,
+		cJailFD,
 		&jailParamStatuses,
 		&jailParamStatusCount,
 	)
@@ -298,12 +270,12 @@ func JailUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 	return int(updatedJailID), OperationErrorT{}
 }
 
-// JailCreateOrUpdate returns JID and an operation error.
-// Input must contain a nonempty name or jid; the C layer validates the target.
-// On success Cause is nil. On failure JID is -1.
-// This implementation uses jail_create_or_update without descriptor support.
-func JailCreateOrUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
+// JailCreateOrUpdate selects by name or jid and returns JID and a new owned descriptor.
+// The caller closes the descriptor. On failure JID and descriptor are -1.
+// Use JailUpdate with an existing descriptor to update that specific jail.
+func JailCreateOrUpdate(jailParams []GoJailParam) (int, JailFD, OperationErrorT) {
 	var (
+		resultJailFD         C.int = -1
 		err                  error
 		errno                error
 		rc                   C.int
@@ -319,25 +291,25 @@ func JailCreateOrUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 	)
 
 	if len(jailParams) == 0 {
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: syscall.EINVAL}
+		return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: syscall.EINVAL}
 	}
 	for _, param := range jailParams {
 		if param.Name == "" || param.Name == "desc" || strings.ContainsRune(param.Name, '\x00') ||
 			(!param.NullValue && strings.ContainsRune(param.Value, '\x00')) {
 			err = fmt.Errorf("invalid parameter %q: %w", param.Name, syscall.EINVAL)
-			return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: err}
+			return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: err}
 		}
 	}
 
 	// Keep the pointer array, records and strings in C memory.
 	ptrMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(unsafe.Sizeof(uintptr(0))))
 	if ptrMemory == nil {
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: syscall.ENOMEM}
+		return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(ptrMemory)
 	recordMemory = C.calloc(C.size_t(len(jailParams)), C.size_t(C.sizeof_JailParamInputT))
 	if recordMemory == nil {
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: syscall.ENOMEM}
+		return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: syscall.ENOMEM}
 	}
 	defer C.free(recordMemory)
 
@@ -361,6 +333,7 @@ func JailCreateOrUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 		(**C.JailParamInputT)(ptrMemory),
 		C.size_t(len(jailParams)),
 		&resultJailID,
+		&resultJailFD,
 		&jailParamStatuses,
 		&jailParamStatusCount,
 	)
@@ -379,19 +352,19 @@ func JailCreateOrUpdate(jailParams []GoJailParam) (int, OperationErrorT) {
 				paramErrors = append(paramErrors, paramError)
 			}
 		}
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: errors.Join(paramErrors...)}
+		return -1, JailFD(-1), OperationErrorT{Operation: OPERATION_JAIL_CREATE_OR_UPDATE, Cause: errors.Join(paramErrors...)}
 	}
-	return int(resultJailID), OperationErrorT{}
+	return int(resultJailID), JailFD(resultJailFD), OperationErrorT{}
 }
 
-// JailUpdateParam updates one parameter selected by JID, without descriptor support.
+// JailUpdateParam updates one parameter selected by a borrowed descriptor, which is never closed.
 // On success Cause is nil. On failure the returned JID is -1.
-func JailUpdateParam(jid int, jailParam GoJailParam) (int, OperationErrorT) {
+func JailUpdateParam(fd JailFD, jailParam GoJailParam) (int, OperationErrorT) {
 	var (
 		err                  error
 		errno                error
 		rc                   C.int
-		cJailID              C.int
+		cJailFD              C.int
 		updatedJailID        C.int = -1
 		paramName            *C.char
 		paramValue           *C.char
@@ -401,9 +374,9 @@ func JailUpdateParam(jid int, jailParam GoJailParam) (int, OperationErrorT) {
 		paramErrors          []error
 	)
 
-	cJailID = C.int(jid)
-	if jid <= 0 || int(cJailID) != jid {
-		return -1, OperationErrorT{Operation: OPERATION_JAIL_PARAM_UPDATE, Cause: syscall.EINVAL}
+	cJailFD = C.int(fd)
+	if fd < 0 || JailFD(cJailFD) != fd {
+		return -1, OperationErrorT{Operation: OPERATION_JAIL_PARAM_UPDATE, Cause: syscall.EBADF}
 	}
 	if jailParam.Name == "" || jailParam.Name == "jid" || jailParam.Name == "desc" ||
 		strings.ContainsRune(jailParam.Name, '\x00') ||
@@ -424,7 +397,7 @@ func JailUpdateParam(jid int, jailParam GoJailParam) (int, OperationErrorT) {
 	mu.Lock()
 	defer mu.Unlock()
 	rc, errno = C.jail_update_param(
-		cJailID,
+		cJailFD,
 		paramName,
 		paramValue,
 		&updatedJailID,
@@ -451,13 +424,13 @@ func JailUpdateParam(jid int, jailParam GoJailParam) (int, OperationErrorT) {
 	return int(updatedJailID), OperationErrorT{}
 }
 
-// JailGetParams reads parameters selected by JID, without descriptor support.
-func JailGetParams(jid int, jailParams []string) ([]GoJailParam, OperationErrorT) {
+// JailGetParams reads parameters selected by a borrowed descriptor, which is never closed.
+func JailGetParams(fd JailFD, jailParams []string) ([]GoJailParam, OperationErrorT) {
 	var (
 		err                  error
 		errno                error
 		rc                   C.int
-		cJailID              C.int
+		cJailFD              C.int
 		jailParamStatuses    *C.struct_JailParamStatusT
 		jailParamStatusCount C.size_t
 		paramError           *ParamErrorT
@@ -469,9 +442,9 @@ func JailGetParams(jid int, jailParams []string) ([]GoJailParam, OperationErrorT
 		result               []GoJailParam
 	)
 
-	cJailID = C.int(jid)
-	if jid <= 0 || int(cJailID) != jid {
-		return nil, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAMS, Cause: syscall.EINVAL}
+	cJailFD = C.int(fd)
+	if fd < 0 || JailFD(cJailFD) != fd {
+		return nil, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAMS, Cause: syscall.EBADF}
 	}
 	if len(jailParams) == 0 {
 		return nil, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAMS, Cause: syscall.EINVAL}
@@ -497,7 +470,7 @@ func JailGetParams(jid int, jailParams []string) ([]GoJailParam, OperationErrorT
 	mu.Lock()
 	defer mu.Unlock()
 	rc, errno = C.jail_get_params(
-		cJailID, (**C.char)(ptrMemory), C.size_t(len(jailParams)),
+		cJailFD, (**C.char)(ptrMemory), C.size_t(len(jailParams)),
 		&jailParamStatuses,
 		&jailParamStatusCount,
 		&outParams,
@@ -512,17 +485,11 @@ func JailGetParams(jid int, jailParams []string) ([]GoJailParam, OperationErrorT
 
 	if rc == -1 {
 		paramErrors = append(paramErrors, errno)
-		for i, status := range unsafe.Slice(jailParamStatuses, int(jailParamStatusCount)) {
+		for _, status := range unsafe.Slice(jailParamStatuses, int(jailParamStatusCount)) {
 			if status.error[0] == 0 {
 				continue
 			}
 			paramError, err = NewParamError(OPERATION_JAIL_GET_PARAMS, &status)
-			// A selector-only jid has no export stage. A requested jid does.
-			if err == nil && paramError == nil && C.GoString(status.name) == "jid" && !bool(status.export_status) {
-				if int(i) < len(jailParams) && jailParams[i] == "jid" {
-					paramError = &ParamErrorT{ParamName: "jid", ErrorStage: STAGE_EXPORT, ErrorMessage: C.GoString(&status.error[0])}
-				}
-			}
 			if err != nil {
 				paramErrors = append(paramErrors, err)
 			} else if paramError != nil {
@@ -538,13 +505,13 @@ func JailGetParams(jid int, jailParams []string) ([]GoJailParam, OperationErrorT
 	return result, OperationErrorT{}
 }
 
-// JailGetParam reads parameters selected by JID, without descriptor support.
-func JailGetParam(jid int, paramName string) (GoJailParam, OperationErrorT) {
+// JailGetParam reads parameters selected by a borrowed descriptor, which is never closed.
+func JailGetParam(fd JailFD, paramName string) (GoJailParam, OperationErrorT) {
 	var (
 		err                  error
 		errno                error
 		rc                   C.int
-		cJailID              C.int
+		cJailFD              C.int
 		jailParamStatuses    *C.struct_JailParamStatusT
 		jailParamStatusCount C.size_t
 		paramError           *ParamErrorT
@@ -555,9 +522,9 @@ func JailGetParam(jid int, paramName string) (GoJailParam, OperationErrorT) {
 		result               GoJailParam
 	)
 
-	cJailID = C.int(jid)
-	if jid <= 0 || int(cJailID) != jid {
-		return GoJailParam{}, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAM, Cause: syscall.EINVAL}
+	cJailFD = C.int(fd)
+	if fd < 0 || JailFD(cJailFD) != fd {
+		return GoJailParam{}, OperationErrorT{Operation: OPERATION_JAIL_GET_PARAM, Cause: syscall.EBADF}
 	}
 	if paramName == "" || paramName == "desc" || paramName == "lastjid" || strings.ContainsRune(paramName, '\x00') {
 		err = fmt.Errorf("invalid parameter %q: %w", paramName, syscall.EINVAL)
@@ -570,7 +537,7 @@ func JailGetParam(jid int, paramName string) (GoJailParam, OperationErrorT) {
 	mu.Lock()
 	defer mu.Unlock()
 	rc, errno = C.jail_get_param(
-		cJailID, inputName,
+		cJailFD, inputName,
 		&jailParamStatuses,
 		&jailParamStatusCount,
 		&outParams,
@@ -590,12 +557,6 @@ func JailGetParam(jid int, paramName string) (GoJailParam, OperationErrorT) {
 				continue
 			}
 			paramError, err = NewParamError(OPERATION_JAIL_GET_PARAM, &status)
-			// A selector-only jid has no export stage. A requested jid does.
-			if err == nil && paramError == nil && C.GoString(status.name) == "jid" && !bool(status.export_status) {
-				if paramName == "jid" {
-					paramError = &ParamErrorT{ParamName: "jid", ErrorStage: STAGE_EXPORT, ErrorMessage: C.GoString(&status.error[0])}
-				}
-			}
 			if err != nil {
 				paramErrors = append(paramErrors, err)
 			} else if paramError != nil {
@@ -608,23 +569,24 @@ func JailGetParam(jid int, paramName string) (GoJailParam, OperationErrorT) {
 	return result, OperationErrorT{}
 }
 
-func JailRemove(jid int) *OperationErrorT {
+// JailRemove removes the jail but does not close the borrowed descriptor.
+func JailRemove(fd JailFD) *OperationErrorT {
 	const OP = "JailRemove"
 	var (
 		err     error
 		rc      C.int
-		cJailID C.int
+		cJailFD C.int
 	)
 
-	cJailID = C.int(jid)
-	if jid <= 0 || int(cJailID) != jid {
+	cJailFD = C.int(fd)
+	if fd < 0 || JailFD(cJailFD) != fd {
 		return &OperationErrorT{
 			Operation: OP,
-			Cause:     syscall.EINVAL,
+			Cause:     syscall.EBADF,
 		}
 	}
 
-	rc, err = C.jail_remove(cJailID)
+	rc, err = C.jail_remove_jd(cJailFD)
 	if rc != 0 {
 		return &OperationErrorT{
 			Operation: OP,
