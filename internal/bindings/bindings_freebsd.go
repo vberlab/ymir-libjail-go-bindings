@@ -611,23 +611,24 @@ func JailGetParam(jid int, paramName string) (GoJailParam, OperationErrorT) {
 func JailRemove(jid int) *OperationErrorT {
 	const OP = "JailRemove"
 	var (
-		err error
-		rc  C.int
+		err     error
+		rc      C.int
+		cJailID C.int
 	)
-	if (jid <= 0 ){
+
+	cJailID = C.int(jid)
+	if jid <= 0 || int(cJailID) != jid {
 		return &OperationErrorT{
 			Operation: OP,
-			Cause: syscall.EINVAL
+			Cause:     syscall.EINVAL,
 		}
 	}
-	rc, errno = C.jail_remove(C.int(jid))
+
+	rc, err = C.jail_remove(cJailID)
 	if rc != 0 {
-		if err == nil {
-			err = syscall.EINVAL
-		}
 		return &OperationErrorT{
 			Operation: OP,
-			Cause:     errno,
+			Cause:     err,
 		}
 	}
 	return nil
